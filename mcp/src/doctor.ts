@@ -244,6 +244,7 @@ export async function runKiloKitDoctor(repoRoot: string): Promise<DoctorReport> 
     },
     { name: "GitHub Copilot", path: path.join(home, ".copilot/mcp-config.json") },
     { name: "OpenCode", path: path.join(home, ".config/opencode/opencode.jsonc") },
+    { name: "Kiro CLI", path: path.join(home, ".kiro/settings/mcp.json") },
   ];
 
   let detectedClients = 0;
@@ -362,6 +363,8 @@ export async function runKiloKitDoctor(repoRoot: string): Promise<DoctorReport> 
     { name: "GitHub Copilot", path: path.join(home, ".copilot/AGENTS.md") },
     { name: "OpenAI Codex", path: path.join(home, ".codex/instructions.md") },
     { name: "OpenCode", path: path.join(home, ".opencode/instructions.md") },
+    { name: "Kiro CLI (instructions)", path: path.join(home, ".kiro/instructions.md") },
+    { name: "Kiro CLI (AGENTS.md)", path: path.join(home, ".kiro/AGENTS.md") },
   ];
 
   for (const target of globalRuleTargets) {

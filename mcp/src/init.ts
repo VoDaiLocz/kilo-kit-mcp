@@ -328,6 +328,11 @@ export function setupClientMcpConfigs(options: SetupClientOptions = {}): SetupRe
       path: path.join(home, ".copilot/mcp-config.json"),
       onlyIfParentExists: true,
     },
+    {
+      name: "Kiro CLI",
+      path: path.join(home, ".kiro/settings/mcp.json"),
+      onlyIfParentExists: true,
+    },
   ];
 
   for (const target of clientTargets) {
@@ -429,6 +434,20 @@ export function setupGlobalClientRules(): SetupResult[] {
       filePath: path.join(home, ".opencode/instructions.md"),
       client: "gemini",
       displayName: "OpenCode",
+      onlyIfParentExists: true,
+    },
+    {
+      name: "Kiro CLI (Global instructions.md)",
+      filePath: path.join(home, ".kiro/instructions.md"),
+      client: "codex",
+      displayName: "Kiro CLI",
+      onlyIfParentExists: true,
+    },
+    {
+      name: "Kiro CLI (Global AGENTS.md)",
+      filePath: path.join(home, ".kiro/AGENTS.md"),
+      client: "gemini",
+      displayName: "Kiro CLI",
       onlyIfParentExists: true,
     },
   ];
