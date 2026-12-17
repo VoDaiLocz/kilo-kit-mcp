@@ -51,7 +51,7 @@ describe("Kilo-Kit Dream & Evolve Engine (Tool #26 + Core Profiles + Bi-Temporal
     expect(explicitHome).toBeUndefined();
 
     const repoResolved = resolveProjectFingerprint({ workspaceRoot: repoRoot });
-    expect(repoResolved).toBe("KILO-KIT");
+    expect(repoResolved).toBe(path.basename(path.resolve(repoRoot)));
   });
 
   it("pushes bounded Core Profiles (global_user + matching project) into orchestrate() and caps at 15 entries", async () => {
