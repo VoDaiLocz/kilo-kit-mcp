@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import type { RouteDecisionEntry } from "./types.js";
@@ -75,19 +75,45 @@ export function createInMemoryRouteAnalytics(initialEvents: RouteEvent[] = []): 
 }
 
 export function createJsonlRouteAnalytics(options: JsonlRouteAnalyticsOptions): RouteAnalyticsStore {
+  let cachedEvents: RouteEvent[] | undefined;
+  let cachedMtimeMs = -1;
+  let cachedSize = -1;
+
+  function loadCachedEvents(): RouteEvent[] {
+    try {
+      const stat = statSync(options.filePath);
+      if (cachedEvents && stat.mtimeMs === cachedMtimeMs && stat.size === cachedSize) {
+        return cachedEvents;
+      }
+      cachedEvents = readJsonlEvents(options.filePath);
+      cachedMtimeMs = stat.mtimeMs;
+      cachedSize = stat.size;
+      return cachedEvents;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        cachedEvents = [];
+        cachedMtimeMs = -1;
+        cachedSize = -1;
+        return cachedEvents;
+      }
+      throw error;
+    }
+  }
+
   return {
     record(event) {
       mkdirSync(path.dirname(options.filePath), { recursive: true });
       appendFileSync(options.filePath, `${JSON.stringify(event)}\n`, "utf8");
+      cachedEvents = undefined;
     },
     events() {
-      return readJsonlEvents(options.filePath);
+      return loadCachedEvents().map(cloneEvent);
     },
     report() {
-      return buildReport(readJsonlEvents(options.filePath));
+      return buildReport(loadCachedEvents());
     },
     scoreAdjustment(skillId, taskMode) {
-      return scoreAdjustment(readJsonlEvents(options.filePath), skillId, taskMode);
+      return scoreAdjustment(loadCachedEvents(), skillId, taskMode);
     },
   };
 }

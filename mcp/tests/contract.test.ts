@@ -5,13 +5,13 @@ import { createKiloKitServer } from "../src/server.js";
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 describe("Kilo-Kit MCP Contract & Discovery Snapshot", () => {
-  it("initializes MCP server and registers all 24 tools", async () => {
+  it("initializes MCP server and registers all 26 tools", async () => {
     const server = await createKiloKitServer({ repoRoot });
     expect(server).toBeDefined();
 
     // Check registered tools count and names
     const registeredTools: string[] = Object.keys((server as any)._registeredTools ?? {});
-    expect(registeredTools.length).toBe(24);
+    expect(registeredTools.length).toBe(26);
 
     const expectedTools = [
       "kilo_orchestrate_task",
@@ -38,6 +38,8 @@ describe("Kilo-Kit MCP Contract & Discovery Snapshot", () => {
       "kilo_reset_circuit_breaker",
       "kilo_benchmark_solution",
       "kilo_triangulate_research",
+      "kilo_coordinate_subagents",
+      "kilo_dream_consolidate",
     ];
 
     for (const tool of expectedTools) {

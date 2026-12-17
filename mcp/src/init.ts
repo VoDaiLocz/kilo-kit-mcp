@@ -128,6 +128,7 @@ Applies to: ${target.displayName}, Antigravity, Gemini CLI, Claude Code, OpenAI 
 
 2. **Gate 2 (Substantive Cognitive Reasoning & Benchmarking):**
    - **For Features / Architecture:** MUST call \`kilo_think_step\` (DAG with 3 trade-off options) and \`kilo_grill_plan\` (Adversarial Red-Team stress test). Call \`kilo_benchmark_solution\` to audit against industry standards.
+   - **For Multi-File Work / Parallel Research:** Call \`kilo_coordinate_subagents\` (\`preset: "parallel_research" | "build_and_verify" | "deep_audit"\`) to plan isolated waves, prevent write collisions, and synthesize results in SQLite.
    - **For Bugs / Errors:** MUST call \`kilo_trace_root_cause\` with \`{ errorLog, failingFile }\` to extract the 5-Whys causal chain before writing any fix.
    - **For Context Overload (>4 files read):** Call \`kilo_compact_context\` to lock invariants and prevent attention degradation.
 
@@ -145,7 +146,7 @@ Applies to: ${target.displayName}, Antigravity, Gemini CLI, Claude Code, OpenAI 
    - **Dimension 2 (Clean Code):** Verify deep module interfaces and zero dead code (\`engineering/clean-code\`).
    - **Dimension 3 (UX & Aesthetics):** Verify responsive layout and mobile touch safety (\`design/aesthetic\`, \`design/mobile-design\`).
    - **Dimension 4 (Empirical & Playwright):** Run compile/build commands AND execute tests before claiming completion.
-   - **Continuous Reflection:** Call \`kilo_record_reflection\` with sessionId to persist lessons learned into SQLite memory.
+   - **Continuous Reflection & Evolution:** Call \`kilo_record_reflection\` with \`sessionId\`, \`skillsEvaluated\` ratings (1-100), and \`helpfulMemoryIds\`/\`irrelevantMemoryIds\` feedback to close the ACE self-improvement loop. Periodically run \`kilo_dream_consolidate({ action: "dream" })\` to consolidate, supersede stale lessons, and promote recurring patterns into Core Profiles or \`skills/learned/\`.
 
 ### 📢 MANDATORY INTER-TOOL NARRATION (ZERO SILENT CHAINS):
 - **Iron Law:** NEVER execute a tool call with an empty text response. Every turn that invokes a tool call MUST include a visible 1-2 sentence text body to the terminal user before the tool executes.
@@ -649,7 +650,7 @@ async function main(): Promise<void> {
     }
     console.log("");
     setupGitGlobalAliases();
-    console.log("\n🎉 Setup complete! All AI clients are ready to use Kilo-Kit v1.9.1 globally.");
+    console.log("\n🎉 Setup complete! All AI clients are ready to use Kilo-Kit v2.0.0 globally.");
     return;
   }
 

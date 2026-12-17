@@ -51,6 +51,7 @@ export interface OrchestrationSession {
   context?: OrchestrationInput["context"];
   cognitiveToolsUsed: Set<string>;
   cognitiveMeta: Map<string, CognitiveToolMetadata>;
+  outcomeReleased?: boolean;
 }
 
 export function createOrchestrator(options: CreateOrchestratorOptions): KiloOrchestrator {
@@ -116,7 +117,7 @@ export function createOrchestrator(options: CreateOrchestratorOptions): KiloOrch
       return { ready: true, state: "ready" };
     },
     orchestrate(input) {
-      const session = getOrCreateSession(sessions, options.registry, input);
+      const session = getOrCreateSession(sessions, options.registry, options.memory, input);
       mergeInput(session, input);
 
       const missingInfo: string[] = [];
@@ -147,6 +148,8 @@ export function createOrchestrator(options: CreateOrchestratorOptions): KiloOrch
         nextAction,
       });
 
+      const coreProfile = options.memory.getActiveProfiles?.(session.context?.projectFingerprint) ?? [];
+
       return {
         sessionId: session.sessionId,
         state,
@@ -157,6 +160,7 @@ export function createOrchestrator(options: CreateOrchestratorOptions): KiloOrch
         missingInfo,
         route: session.route,
         workflow: session.workflow,
+        ...(coreProfile.length > 0 ? { coreProfile } : {}),
         memorySuggestions: suggestions,
         ...(finalWorkflow ? { finalWorkflow } : {}),
         ...(firstSkillToLoad ? { firstSkillToLoad } : {}),
@@ -171,37 +175,66 @@ export function createOrchestrator(options: CreateOrchestratorOptions): KiloOrch
 function getOrCreateSession(
   sessions: Map<string, OrchestrationSession>,
   registry: SkillRegistry,
+  memory: OrchestrationMemoryStore,
   input: OrchestrationInput,
 ): OrchestrationSession {
   if (input.sessionId && sessions.has(input.sessionId)) {
     return sessions.get(input.sessionId)!;
   }
 
-  const route = routeIntent(registry, {
-    message: input.message,
-    ...(input.context
-      ? {
-          context: {
-            ...(input.context.files ? { files: input.context.files } : {}),
-            ...(input.context.mode ? { mode: input.context.mode } : {}),
-            ...(input.context.previousErrors ? { previousErrors: input.context.previousErrors } : {}),
-          },
-        }
-      : {}),
-    limit: 5,
-  });
-  const workflow = ensureBrainstormingFirst(registry, route.workflow, input);
-  const taskTier = classifyTaskTier(input.message, input.context);
+  // Rehydrate persisted session from SQLite if server restarted between turns
+  let effectiveMessage = input.message;
+  let restoredCreatedAt: string | undefined;
+  let restoredAnswers: Record<string, string> = {};
+  let restoredSuggestions: MemorySuggestion[] = [];
+  let restoredApproved = false;
+  if (input.sessionId) {
+    const persisted = memory.getSessionRecord?.(input.sessionId);
+    if (persisted) {
+      effectiveMessage =
+        effectiveMessage && effectiveMessage.trim() && effectiveMessage.trim() !== "Analyze and orchestrate current workspace task."
+          ? effectiveMessage
+          : persisted.message;
+      restoredCreatedAt = persisted.createdAt;
+      restoredAnswers = persisted.answers ?? {};
+      restoredSuggestions = persisted.memorySuggestions ?? [];
+      restoredApproved = persisted.state === "ready" || persisted.state === "cognitive_required";
+    }
+  }
+  if (!effectiveMessage || !effectiveMessage.trim()) {
+    effectiveMessage = "Analyze and orchestrate current workspace task.";
+  }
+
+  const skillEffectiveness = memory.getSkillEffectiveness?.();
+  const route = routeIntent(
+    registry,
+    {
+      message: effectiveMessage,
+      ...(input.context
+        ? {
+            context: {
+              ...(input.context.files ? { files: input.context.files } : {}),
+              ...(input.context.mode ? { mode: input.context.mode } : {}),
+              ...(input.context.previousErrors ? { previousErrors: input.context.previousErrors } : {}),
+            },
+          }
+        : {}),
+      limit: 5,
+    },
+    skillEffectiveness ? { skillEffectiveness } : {},
+  );
+  const workflow = ensureBrainstormingFirst(registry, route.workflow, { ...input, message: effectiveMessage });
+  const taskTier = classifyTaskTier(effectiveMessage, input.context);
   const session: OrchestrationSession = {
     sessionId: input.sessionId ?? randomUUID(),
-    message: input.message,
-    createdAt: new Date().toISOString(),
+    message: effectiveMessage,
+    createdAt: restoredCreatedAt ?? new Date().toISOString(),
     route,
     workflow,
     taskTier,
-    brainstormingApproved: input.brainstormingApproved === true || taskTier.autoApproved,
-    answers: {},
-    memorySuggestions: [],
+    brainstormingApproved: input.brainstormingApproved === true || restoredApproved || taskTier.autoApproved,
+    answers: restoredAnswers,
+    memorySuggestions: restoredSuggestions,
     memoryConfirmations: {},
     cognitiveToolsUsed: new Set<string>(),
     cognitiveMeta: new Map<string, CognitiveToolMetadata>(),
@@ -225,21 +258,22 @@ function persistSession(
     state,
     message: session.message,
     taskMode: session.route.taskMode,
-    route: toJsonObject(session.route),
+    route: slimRouteForStorage(session.route),
     questions: [],
     answers: { ...session.answers },
     memorySuggestions: session.memorySuggestions.map((suggestion) => ({ ...suggestion })),
-    finalWorkflow: toJsonArray(finalWorkflow ?? []),
+    finalWorkflow: slimWorkflowForStorage(finalWorkflow ?? []),
     createdAt: session.createdAt,
     updatedAt: now,
   });
 
-  if (state === "ready" && finalWorkflow) {
+  if (state === "ready" && finalWorkflow && !session.outcomeReleased) {
+    session.outcomeReleased = true;
     memory.recordOutcome({
       id: randomUUID(),
       sessionId: session.sessionId,
       taskMode: session.route.taskMode,
-      workflow: toJsonArray(finalWorkflow),
+      workflow: slimWorkflowForStorage(finalWorkflow),
       verification: verificationGate,
       outcome: "workflow-released",
       createdAt: now,
@@ -247,13 +281,39 @@ function persistSession(
   }
 }
 
+function slimRouteForStorage(route: RouteIntentResult): Record<string, unknown> {
+  return {
+    taskMode: route.taskMode,
+    recommended: route.recommended.map((r) => ({
+      skillId: r.skill.id,
+      confidence: r.confidence,
+      score: r.score,
+    })),
+    workflow: route.workflow.map((step) => ({
+      skillId: step.skill.id,
+      role: step.role,
+    })),
+  };
+}
+
+function slimWorkflowForStorage(workflow: RouteWorkflowStep[]): unknown[] {
+  return workflow.map((step) => ({
+    skill: { id: step.skill.id, category: step.skill.category, title: step.skill.title },
+    role: step.role,
+    reason: step.reason,
+  }));
+}
+
 function mergeInput(session: OrchestrationSession, input: OrchestrationInput): void {
-  session.message = input.message || session.message;
+  const incoming = (input.message || "").trim();
+  if (incoming && incoming !== "Analyze and orchestrate current workspace task.") {
+    session.message = incoming;
+  }
   session.answers = { ...session.answers, ...(input.answers ?? {}) };
   session.brainstormingApproved = session.brainstormingApproved || input.brainstormingApproved === true;
   session.memoryConfirmations = { ...session.memoryConfirmations, ...(input.memoryConfirmations ?? {}) };
   if (input.context) {
-    session.context = input.context;
+    session.context = { ...session.context, ...input.context };
   }
 }
 
@@ -353,13 +413,13 @@ export function classifyTaskTier(
 
 function isPureInspectRequest(message: string): boolean {
   if (
-    /(fix|sửa|build|tạo|thêm|add|implement|refactor|write|viết|modify|thay đổi|delete|remove|xóa|install|cài đặt|migrate)/i.test(
+    /(fix|sửa|build|tạo|thêm|add|implement|refactor|write|viết|modify|thay đổi|delete|remove|xóa|install|cài đặt|migrate|update|cập nhật|hoàn thiện|cải thiện|improve|optimize|tối ưu|nâng cấp|upgrade|change|tách|dọn|sync|đồng bộ)/i.test(
       message,
     )
   ) {
     return false;
   }
-  return /\b(status|show|read|explain|what is|what's|la sao|là sao|giải thích|là gì|list|view|inspect|describe|check|compare|search|kiểm tra|xem|grep|find|diff|log|report|audit)\b/i.test(
+  return /(?:^|[^\p{L}\p{N}])(status|show|read|explain|what is|what's|la sao|là sao|giải thích|là gì|list|view|inspect|describe|check|compare|search|kiểm tra|xem|grep|find|diff|log|report|audit)(?:$|[^\p{L}\p{N}])/iu.test(
     message,
   );
 }

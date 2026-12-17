@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.0] - 2026-12-17
+
+### Added
+- **Kilo-Kit Dream & Evolve Engine (`kilo_dream_consolidate` — Tool #26):** 4-phase sleep-time consolidation (Orientation → Signal Clustering → Bi-Temporal Superseding & Soft-Archiving → Active-Only FTS5 Re-index), bounded Core Memory Profiles (`memory_profiles`, ≤15 bullets/scope pushed directly into sessions), lightweight SQLite graph edges (`memory_edges`: `SUPERSEDES`, `APPLIES_TO`, `DISTILLED_FROM`), and gated skill promotion into `skills/learned/`.
+- **Multi-Subagent Coordination (`kilo_coordinate_subagents` — Tool #25):** 3 streamlined roles (`researcher`, `builder`, `reviewer`), 3 instant presets (`parallel_research`, `build_and_verify`, `deep_audit`), automatic `SKIP_SUBAGENTS` guardrail for 1-file tasks, write-ownership collision sequencing, cavecrew-style compressed output contracts, and SQLite mission/result synthesis (`subagent_missions`, `subagent_results`).
+- **ACE Empirical Feedback Loop:** Added `helpfulMemoryIds`, `irrelevantMemoryIds`, and `supersedesReflectionId` to `kilo_record_reflection` with automatic archival after 2x harmful signals and precision telemetry in `kilo_memory_report`.
+- **Upstream Skill Library Sync (182 Validated Skills):** Updated 48 upstream skills (`obra/superpowers` v7.1.0, `mattpocock/skills`, `anthropics/skills`, `JuliusBrussee/caveman`) and added `agent-frameworks/cavecrew` + `productivity/diagnosing-superpowers` while preserving custom frontend hard-gates.
+
+### Fixed
+- **Vietnamese & Technical Precision Retrieval:** Replaced ASCII-only tokenization and saturated BM25 boosting with Tech-Token + Vietnamese Bigram filtering, eliminating generic single-syllable false positives.
+- **Git-Root Project Fingerprinting:** Walk upward to `.git` / project manifests and strictly refuse `os.homedir()` as a project scope.
+- **Session Continuation & Rehydration:** Stopped overwriting original `session.message` with fallback text when continuing an existing `sessionId`; added SQLite session rehydration and slimmed `route_json` storage (~20x smaller per row).
+- **Closed Skill-Routing Feedback:** Connected empirical `skillsEvaluated` scores from SQLite reflections into `routeIntent`, activated `operating-rule` facts, and fixed Unicode word boundaries for Vietnamese intent patterns.
+
+---
+
 ## [Unreleased]
 
 ### Planned

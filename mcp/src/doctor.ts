@@ -422,7 +422,7 @@ export async function runKiloKitDoctor(repoRoot: string): Promise<DoctorReport> 
     const server = await createKiloKitServer({ repoRoot });
     const registeredTools: Record<string, any> = (server as any)._registeredTools ?? {};
     const toolCount = Object.keys(registeredTools).length;
-    if (toolCount >= 24) {
+    if (toolCount >= 26) {
       // Functional Probe: actually invoke a tool handler
       const probeTool = registeredTools["kilo_sentinel_status"];
       if (probeTool && typeof probeTool.handler === "function") {
@@ -465,7 +465,7 @@ export async function runKiloKitDoctor(repoRoot: string): Promise<DoctorReport> 
         name: "MCP Server Runtime",
         category: "server",
         status: "warn",
-        message: `Initialized with ${toolCount} tools (expected 24).`,
+        message: `Initialized with ${toolCount} tools (expected 26).`,
       });
     }
   } catch (err: unknown) {

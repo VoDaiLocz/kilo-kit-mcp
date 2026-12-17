@@ -29,6 +29,7 @@ import {
   formatBenchmarkReport,
   formatCognitiveTriangulation,
   formatCompactContext,
+  formatDreamConsolidation,
   formatEditFile,
   formatGrepCode,
   formatGrillPlan,
@@ -42,6 +43,8 @@ import {
   formatSearchFiles,
   formatSentinelStatus,
   formatSkills,
+  formatSubagentPlan,
+  formatSubagentSynthesis,
   formatSynthesizeSkill,
   formatThinkStep,
   formatTraceRootCause,
@@ -50,6 +53,7 @@ import {
   textResponse,
 } from "./formatters.js";
 import { createJsonlOrchestrationAudit, createNoopOrchestrationAudit } from "./orchestration-audit.js";
+import { resolveProjectFingerprint } from "./memory-evolution.js";
 import { createSqliteOrchestrationMemory } from "./orchestration-memory.js";
 import { createOrchestrator } from "./orchestrator.js";
 import { resolveInsideRepo } from "./paths.js";
@@ -57,10 +61,11 @@ import { createInMemoryRouteAnalytics, createJsonlRouteAnalytics } from "./route
 import { createSkillRegistry } from "./registry.js";
 import { routeIntent } from "./router.js";
 import { KiloSentinel } from "./sentinel.js";
+import { buildSubagentMissionPlan, synthesizeSubagentMission } from "./subagent-coordinator.js";
 import { validateSkills } from "./validator.js";
 import type { ResponseFormat } from "./types.js";
 
-const SERVER_VERSION = "1.9.1";
+const SERVER_VERSION = "2.0.0";
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const formatSchema = z.enum(["markdown", "json"]).default("markdown");
@@ -182,19 +187,22 @@ export async function createKiloKitServer(options: CreateKiloKitServerOptions = 
           return textResponse(`[KILO-SENTINEL NARRATION REJECTED] ${qualityCheck.reason}`);
         }
       }
-      const taskMessage = message || task || prompt || "Analyze and orchestrate current workspace task.";
+      const explicitMessage = message || task || prompt || "";
+      const taskMessage = explicitMessage || (sessionId ? "" : "Analyze and orchestrate current workspace task.");
+      const effectiveFingerprint = resolveProjectFingerprint({
+        explicit: context?.projectFingerprint,
+        workspaceRoot,
+        files: context?.files,
+      });
+      const mergedContext = {
+        ...(context?.files ? { files: context.files } : {}),
+        ...(context?.mode ? { mode: context.mode } : {}),
+        ...(context?.previousErrors ? { previousErrors: context.previousErrors } : {}),
+        ...(effectiveFingerprint ? { projectFingerprint: effectiveFingerprint } : {}),
+      };
       const result = orchestrator.orchestrate({
         message: taskMessage,
-        ...(context
-          ? {
-              context: {
-                ...(context.files ? { files: context.files } : {}),
-                ...(context.mode ? { mode: context.mode } : {}),
-                ...(context.previousErrors ? { previousErrors: context.previousErrors } : {}),
-                ...(context.projectFingerprint ? { projectFingerprint: context.projectFingerprint } : {}),
-              },
-            }
-          : {}),
+        ...(Object.keys(mergedContext).length > 0 ? { context: mergedContext } : {}),
         ...(sessionId ? { sessionId } : {}),
         ...(brainstormingApproved !== undefined ? { brainstormingApproved } : {}),
         ...(answers ? { answers } : {}),
@@ -262,6 +270,26 @@ export async function createKiloKitServer(options: CreateKiloKitServerOptions = 
           .optional()
           .describe("Ratings and feedback for specific skills used."),
         lessonsLearned: z.string().min(1).max(2000).describe("Key invariant or takeaway for future tasks."),
+        projectFingerprint: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("Optional explicit git repo / project name to scope this lesson (auto-detected via .git if omitted)."),
+        helpfulMemoryIds: z
+          .array(z.string().max(120))
+          .max(10)
+          .optional()
+          .describe("ACE feedback: memory keys or IDs suggested earlier in this session that genuinely helped."),
+        irrelevantMemoryIds: z
+          .array(z.string().max(120))
+          .max(10)
+          .optional()
+          .describe("ACE feedback: memory keys or IDs suggested earlier that were irrelevant/noisy (2x auto-archives)."),
+        supersedesReflectionId: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("Zep bi-temporal invalidation: older reflection ID/key that this new lesson replaces."),
         autoSynthesizeSkill: z
           .boolean()
           .optional()
@@ -282,10 +310,20 @@ export async function createKiloKitServer(options: CreateKiloKitServerOptions = 
       wrongPathsEncountered,
       skillsEvaluated,
       lessonsLearned,
+      projectFingerprint,
+      helpfulMemoryIds,
+      irrelevantMemoryIds,
+      supersedesReflectionId,
       autoSynthesizeSkill,
       sessionId,
       format,
     }) => {
+      const activeSession = sessionId ? orchestrator.getSession(sessionId) : undefined;
+      const inferredProject = resolveProjectFingerprint({
+        explicit: projectFingerprint ?? activeSession?.context?.projectFingerprint,
+        workspaceRoot,
+        files: activeSession?.context?.files,
+      });
       const record = orchestrationMemory.recordReflection({
         taskMode,
         taskSummary,
@@ -293,8 +331,30 @@ export async function createKiloKitServer(options: CreateKiloKitServerOptions = 
         wrongPathsEncountered,
         ...(skillsEvaluated ? { skillsEvaluated } : {}),
         lessonsLearned,
+        ...(inferredProject ? { projectFingerprint: inferredProject } : {}),
+        ...(helpfulMemoryIds ? { helpfulMemoryIds } : {}),
+        ...(irrelevantMemoryIds ? { irrelevantMemoryIds } : {}),
+        ...(supersedesReflectionId ? { supersedesReflectionId } : {}),
         ...(sessionId ? { sessionId } : {}),
       });
+
+      // Record real completion outcome in workflow_outcomes so completion rate is measurable
+      if (sessionId) {
+        orchestrationMemory.recordOutcome({
+          id: `complete-${record.id}`,
+          sessionId,
+          taskMode: record.taskMode,
+          workflow: activeSession
+            ? activeSession.workflow.map((s) => ({ skill: { id: s.skill.id }, role: s.role }))
+            : [],
+          verification: {
+            commands: [],
+            reason: `Completed with reflection ${record.id.slice(0, 8)} (${skillsEvaluated?.length ?? 0} skills evaluated).`,
+          },
+          outcome: "completed-with-reflection",
+          createdAt: record.createdAt,
+        });
+      }
 
       let autoSynthesizedMessage = "";
       if (autoSynthesizeSkill) {
@@ -1314,6 +1374,473 @@ export async function createKiloKitServer(options: CreateKiloKitServerOptions = 
 
       const narrationHeader = formatNarrationBanner(decision_narration, next_action_narration);
       return textResponse(narrationHeader + formatCognitiveTriangulation(result, normalizeFormat(format)));
+    },
+  );
+
+  server.registerTool(
+    "kilo_coordinate_subagents",
+    {
+      title: "Coordinate Multi-Subagent Collaboration & Parallel Research",
+      description:
+        "Plan, track, and synthesize multi-subagent collaboration & parallel research missions in SQLite (3 roles: researcher/builder/reviewer, 3 quick presets: parallel_research/build_and_verify/deep_audit, automatic write-collision guardrails, compressed output contracts, and fan-in synthesis).",
+      inputSchema: {
+        action: z
+          .enum(["plan", "record_result", "synthesize", "status"])
+          .describe("Operation: 'plan' creates wave DAG & isolated briefs; 'record_result' logs a subagent's findings; 'synthesize' audits collisions & merges ledger; 'status' inspects saved mission(s)."),
+        sessionId: z.string().max(120).optional().describe("Active Kilo-Kit session ID."),
+        missionId: z.string().max(120).optional().describe("Mission ID (required for record_result and synthesize)."),
+        objective: z.string().max(2000).optional().describe("High-level goal of the coordinated mission (required for 'plan')."),
+        preset: z
+          .enum(["parallel_research", "build_and_verify", "deep_audit"])
+          .optional()
+          .describe("Quick team preset (auto-generates tasks if tasks array is omitted)."),
+        targetFiles: z
+          .array(z.string().max(300))
+          .max(40)
+          .optional()
+          .describe("Target files/directories when using a preset."),
+        tasks: z
+          .array(
+            z.object({
+              id: z.string().max(80).optional(),
+              role: z.string().min(2).max(120),
+              kind: z.enum(["researcher", "builder", "reviewer"]),
+              scope: z.string().min(5).max(1500),
+              targetFiles: z.array(z.string().max(300)).max(30).optional(),
+              dependsOn: z.array(z.string().max(80)).max(20).optional(),
+              workspaceMode: z.enum(["inherit", "share", "branch"]).optional(),
+              modelTier: z.enum(["fast", "balanced", "deep"]).optional(),
+            }),
+          )
+          .max(12)
+          .optional()
+          .describe("Custom subagent task breakdown (optional when preset is used)."),
+        compressedContracts: z
+          .boolean()
+          .optional()
+          .describe("Default true: enforce cavecrew-style compressed output contracts to save ~3x coordinator tokens."),
+        autoAddReviewer: z
+          .boolean()
+          .optional()
+          .describe("Default true: auto-append a fresh read-only reviewer wave after builder tasks."),
+        // Fields for action='record_result'
+        taskId: z.string().max(80).optional().describe("Task ID from the mission plan (required for record_result)."),
+        status: z
+          .enum(["completed", "blocked", "failed"])
+          .optional()
+          .describe("Subagent outcome status (required for record_result)."),
+        summary: z.string().max(2000).optional().describe("Concise outcome summary (required for record_result)."),
+        findings: z.array(z.string().max(1000)).max(30).optional().describe("Structured key findings."),
+        filesModified: z.array(z.string().max(300)).max(50).optional().describe("Files modified by this subagent."),
+        rulings: z.array(z.string().max(1000)).max(20).optional().describe("Technical rulings made during execution."),
+        confidence: z.number().min(0).max(1).optional().describe("Confidence score 0.0-1.0 for findings."),
+        tokenEstimate: z.number().int().min(0).optional().describe("Approximate tokens returned by subagent."),
+        ...narrationSchema,
+        format: formatSchema.optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({
+      action,
+      sessionId,
+      missionId,
+      objective,
+      preset,
+      targetFiles,
+      tasks,
+      compressedContracts,
+      autoAddReviewer,
+      taskId,
+      status,
+      summary,
+      findings,
+      filesModified,
+      rulings,
+      confidence,
+      tokenEstimate,
+      decision_narration,
+      next_action_narration,
+      format,
+    }) => {
+      if (decision_narration || next_action_narration) {
+        const qualityCheck = sentinel.inspectNarrationQuality(decision_narration, next_action_narration);
+        if (!qualityCheck.allowed) {
+          return textResponse(`[KILO-SENTINEL NARRATION REJECTED] ${qualityCheck.reason}`);
+        }
+      }
+      const narrationHeader = formatNarrationBanner(decision_narration, next_action_narration);
+      const outFormat = normalizeFormat(format);
+
+      if (action === "plan") {
+        if (!objective || objective.trim().length < 5) {
+          return textResponse("Error: 'objective' (min 5 chars) is required for action='plan'.");
+        }
+        const plan = buildSubagentMissionPlan({
+          ...(sessionId ? { sessionId } : {}),
+          objective: objective.trim(),
+          ...(preset ? { preset } : {}),
+          ...(targetFiles ? { targetFiles } : {}),
+          ...(tasks ? { tasks } : {}),
+          ...(compressedContracts !== undefined ? { compressedContracts } : {}),
+          ...(autoAddReviewer !== undefined ? { autoAddReviewer } : {}),
+        });
+        if (plan.recommendation === "DISPATCH") {
+          orchestrationMemory.saveSubagentMission?.(plan.mission);
+        }
+        if (sessionId) {
+          orchestrator.recordCognitiveTool(sessionId, "kilo_coordinate_subagents");
+        }
+        sentinel.recordPostExecution({
+          sessionId: sessionId ?? plan.mission.id,
+          toolName: "kilo_coordinate_subagents",
+          args: { action, missionId: plan.mission.id, preset, taskCount: plan.mission.tasks.length, recommendation: plan.recommendation },
+          success: true,
+          durationMs: 5,
+          summary: `Subagent plan '${plan.mission.id}' (${plan.recommendation}, ${plan.mission.tasks.length} tasks, ${plan.conflictsDetected.length} conflicts resolved)`,
+        });
+        return textResponse(narrationHeader + formatSubagentPlan(plan, outFormat));
+      }
+
+      if (action === "record_result") {
+        if (!missionId || !taskId || !status || !summary) {
+          return textResponse("Error: 'missionId', 'taskId', 'status', and 'summary' are required for action='record_result'.");
+        }
+        const mission = orchestrationMemory.getSubagentMission?.(missionId);
+        if (!mission) {
+          return textResponse(`Error: Subagent mission '${missionId}' not found in SQLite.`);
+        }
+        const saved = orchestrationMemory.recordSubagentResult?.({
+          missionId,
+          taskId,
+          status,
+          summary,
+          ...(findings ? { findings } : {}),
+          ...(filesModified ? { filesModified } : {}),
+          ...(rulings ? { rulings } : {}),
+          ...(confidence !== undefined ? { confidence } : {}),
+          ...(tokenEstimate !== undefined ? { tokenEstimate } : {}),
+        });
+        orchestrationMemory.saveSubagentMission?.({
+          ...mission,
+          status: "in_progress",
+          updatedAt: new Date().toISOString(),
+        });
+        const allResults = orchestrationMemory.getSubagentResults?.(missionId) ?? [];
+        const uniqueRecorded = new Set(allResults.map((r) => r.taskId)).size;
+        const lowConfWarn =
+          confidence !== undefined && confidence < 0.7
+            ? `\n> ⚠️ **Low confidence (${Math.round(confidence * 100)}%)** — consider escalating additional verification.`
+            : "";
+
+        sentinel.recordPostExecution({
+          sessionId: sessionId ?? mission.sessionId ?? missionId,
+          toolName: "kilo_coordinate_subagents",
+          args: { action, missionId, taskId, status, confidence },
+          success: status === "completed",
+          durationMs: 5,
+          summary: `Recorded subagent result '${taskId}' (${status}) for mission '${missionId}' (${uniqueRecorded}/${mission.tasks.length})`,
+        });
+
+        if (outFormat === "json") {
+          return textResponse(JSON.stringify({ recorded: saved, progress: `${uniqueRecorded}/${mission.tasks.length}` }, null, 2));
+        }
+        return textResponse(
+          narrationHeader +
+            [
+              `> ✅ **Subagent Result Logged:** \`${taskId}\` [${status}] for mission \`${missionId}\` (${uniqueRecorded}/${mission.tasks.length} tasks reported)`,
+              `**Summary:** ${summary}`,
+              lowConfWarn,
+              uniqueRecorded >= mission.tasks.length
+                ? `\n🎯 All tasks reported! Next: call \`kilo_coordinate_subagents({ action: "synthesize", missionId: "${missionId}" })\`.`
+                : `\nNext: finish remaining ${mission.tasks.length - uniqueRecorded} task(s), then run \`synthesize\`.`,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+        );
+      }
+
+      if (action === "synthesize") {
+        if (!missionId) {
+          return textResponse("Error: 'missionId' is required for action='synthesize'.");
+        }
+        const mission = orchestrationMemory.getSubagentMission?.(missionId);
+        if (!mission) {
+          return textResponse(`Error: Subagent mission '${missionId}' not found in SQLite.`);
+        }
+        const results = orchestrationMemory.getSubagentResults?.(missionId) ?? [];
+        const synthesis = synthesizeSubagentMission(mission, results);
+        if (synthesis.readinessVerdict === "READY_TO_INTEGRATE") {
+          orchestrationMemory.saveSubagentMission?.({
+            ...mission,
+            status: "synthesized",
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        sentinel.recordPostExecution({
+          sessionId: sessionId ?? mission.sessionId ?? missionId,
+          toolName: "kilo_coordinate_subagents",
+          args: { action, missionId, verdict: synthesis.readinessVerdict },
+          success: synthesis.readinessVerdict === "READY_TO_INTEGRATE",
+          durationMs: 5,
+          summary: `Synthesized mission '${missionId}': ${synthesis.readinessVerdict} (${synthesis.completion.completed}/${synthesis.completion.total})`,
+        });
+        return textResponse(narrationHeader + formatSubagentSynthesis(synthesis, outFormat));
+      }
+
+      // action === "status"
+      if (missionId) {
+        const mission = orchestrationMemory.getSubagentMission?.(missionId);
+        if (!mission) {
+          return textResponse(`Error: Subagent mission '${missionId}' not found in SQLite.`);
+        }
+        const results = orchestrationMemory.getSubagentResults?.(missionId) ?? [];
+        const synthesis = synthesizeSubagentMission(mission, results);
+        return textResponse(narrationHeader + formatSubagentSynthesis(synthesis, outFormat));
+      }
+      const recent = orchestrationMemory.listSubagentMissions?.(10) ?? [];
+      if (outFormat === "json") {
+        return textResponse(JSON.stringify({ missions: recent }, null, 2));
+      }
+      const rows =
+        recent.length > 0
+          ? recent.map((m) => `- \`${m.id}\` [${m.status}] (${m.mode}, ${m.tasks.length} tasks) — *${m.objective.slice(0, 80)}*`).join("\n")
+          : "- No subagent missions recorded yet.";
+      return textResponse(narrationHeader + `# 🧩 Recent Kilo-Kit Subagent Missions\n\n${rows}`);
+    },
+  );
+
+  server.registerTool(
+    "kilo_dream_consolidate",
+    {
+      title: "Auto-Dream Memory Consolidation & Core Profile Evolution",
+      description:
+        "Sleep-time memory consolidation & evolution engine (Anthropic Auto-Dream + OpenAI Core Profile Push + ACE helpful/harmful feedback + Zep bi-temporal supersession). Actions: 'dream' (4-phase consolidate/prune/cluster), 'upsert_profile' / 'archive_profile' / 'list_profiles' (bounded 15-entry Core Profiles), 'feedback' (helpful/harmful/supersede), and 'promote_skill' (distill verified cluster into skills/learned/).",
+      inputSchema: {
+        action: z
+          .enum(["dream", "upsert_profile", "archive_profile", "list_profiles", "feedback", "promote_skill"])
+          .describe("Evolution operation to execute."),
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe("For 'dream': if true, preview supersessions, archive candidates, and promotion clusters without mutating SQLite."),
+        archiveNoise: z
+          .boolean()
+          .optional()
+          .describe("For 'dream': default true — soft-archive clearly one-off ephemeral homework/hardware reflections."),
+        // Profile fields
+        scope: z.enum(["global_user", "project"]).optional().describe("Profile scope: 'global_user' or 'project'."),
+        scopeKey: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("Project repo name when scope='project' (or 'default' for global_user)."),
+        entryKey: z.string().max(120).optional().describe("Unique short slug for profile bullet, e.g. 'no-mock-data'."),
+        content: z.string().max(500).optional().describe("Concise durable rule/habit (<=1-2 sentences) to push into Core Profile."),
+        confidence: z.number().min(0).max(1).optional(),
+        source: z.string().max(120).optional(),
+        // Feedback / supersession fields
+        memoryId: z.string().max(120).optional().describe("Reflection ID/key or profile entryKey for feedback."),
+        verdict: z.enum(["helpful", "harmful"]).optional().describe("ACE feedback verdict."),
+        newerId: z.string().max(120).optional().describe("Newer reflection ID that supersedes olderId."),
+        olderId: z.string().max(120).optional().describe("Older reflection ID to invalidate bi-temporally."),
+        reason: z.string().max(500).optional().describe("Reason for supersession."),
+        // Skill promotion fields
+        skillName: z.string().max(80).optional().describe("Kebab-case name for promoted skill in skills/learned/."),
+        problemDescription: z.string().max(1500).optional(),
+        solutionPattern: z.string().max(2000).optional(),
+        verificationGuidance: z.string().max(1000).optional(),
+        keywords: z.array(z.string().max(60)).max(15).optional(),
+        sourceReflectionIds: z.array(z.string().max(120)).max(20).optional().describe("Reflection IDs to link via DISTILLED_FROM graph edges."),
+        sessionId: z.string().max(120).optional(),
+        ...narrationSchema,
+        format: formatSchema.optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({
+      action,
+      dryRun,
+      archiveNoise,
+      scope,
+      scopeKey,
+      entryKey,
+      content,
+      confidence,
+      source,
+      memoryId,
+      verdict,
+      newerId,
+      olderId,
+      reason,
+      skillName,
+      problemDescription,
+      solutionPattern,
+      verificationGuidance,
+      keywords,
+      sourceReflectionIds,
+      sessionId,
+      decision_narration,
+      next_action_narration,
+      format,
+    }) => {
+      if (decision_narration || next_action_narration) {
+        const qualityCheck = sentinel.inspectNarrationQuality(decision_narration, next_action_narration);
+        if (!qualityCheck.allowed) {
+          return textResponse(`[KILO-SENTINEL NARRATION REJECTED] ${qualityCheck.reason}`);
+        }
+      }
+      const narrationHeader = formatNarrationBanner(decision_narration, next_action_narration);
+      const outFormat = normalizeFormat(format);
+
+      if (action === "dream") {
+        const res = orchestrationMemory.runDream?.({
+          dryRun: dryRun === true,
+          archiveNoise: archiveNoise !== false,
+        });
+        if (!res) {
+          return textResponse("Error: Dream consolidation is not supported by the active memory store.");
+        }
+        sentinel.recordPostExecution({
+          sessionId: sessionId ?? "global",
+          toolName: "kilo_dream_consolidate",
+          args: { action, dryRun: dryRun === true, archiveNoise: archiveNoise !== false },
+          success: true,
+          durationMs: 15,
+          summary: res.run?.summary ?? "Dream consolidation completed",
+        });
+        return textResponse(narrationHeader + formatDreamConsolidation(res, outFormat));
+      }
+
+      if (action === "upsert_profile") {
+        if (!scope || !entryKey || !content) {
+          return textResponse("Error: 'scope', 'entryKey', and 'content' are required for action='upsert_profile'.");
+        }
+        const resolvedScopeKey =
+          scope === "global_user"
+            ? "default"
+            : scopeKey?.trim() || resolveProjectFingerprint({ workspaceRoot }) || "";
+        if (scope === "project" && !resolvedScopeKey) {
+          return textResponse("Error: 'scopeKey' (project repo name) is required when scope='project'.");
+        }
+        const saved = orchestrationMemory.upsertProfile?.({
+          scope,
+          scopeKey: resolvedScopeKey,
+          entryKey,
+          content,
+          ...(confidence !== undefined ? { confidence } : {}),
+          ...(source ? { source } : {}),
+        });
+        sentinel.recordPostExecution({
+          sessionId: sessionId ?? "global",
+          toolName: "kilo_dream_consolidate",
+          args: { action, scope, scopeKey: resolvedScopeKey, entryKey },
+          success: Boolean(saved),
+          durationMs: 5,
+          summary: `Upserted Core Profile [${scope}:${resolvedScopeKey}] '${entryKey}'`,
+        });
+        if (outFormat === "json") return textResponse(JSON.stringify(saved, null, 2));
+        return textResponse(
+          narrationHeader +
+            `> 🧬 **Core Profile Updated** [${scope}:${resolvedScopeKey}] \`${entryKey}\`\n\n- ${content}\n\nThis bullet will now be pushed directly into matching sessions (hard-capped at 15 active bullets per scope).`,
+        );
+      }
+
+      if (action === "archive_profile") {
+        if (!scope || !entryKey) {
+          return textResponse("Error: 'scope' and 'entryKey' are required for action='archive_profile'.");
+        }
+        const resolvedScopeKey = scope === "global_user" ? "default" : scopeKey?.trim() || "";
+        const ok = orchestrationMemory.archiveProfile?.(scope, resolvedScopeKey, entryKey) ?? false;
+        return textResponse(
+          narrationHeader +
+            (ok
+              ? `✅ Archived Core Profile entry \`${entryKey}\` in [${scope}:${resolvedScopeKey}].`
+              : `⚠️ Active profile entry \`${entryKey}\` not found in [${scope}:${resolvedScopeKey}].`),
+        );
+      }
+
+      if (action === "list_profiles") {
+        const proj = scopeKey?.trim() || resolveProjectFingerprint({ workspaceRoot });
+        const list = orchestrationMemory.getActiveProfiles?.(proj) ?? [];
+        if (outFormat === "json") return textResponse(JSON.stringify({ projectFingerprint: proj ?? null, profiles: list }, null, 2));
+        const body =
+          list.length > 0
+            ? list
+                .map(
+                  (p) =>
+                    `- [${p.scope === "global_user" ? "USER" : `PROJECT:${p.scopeKey}`}] \`${p.entryKey}\` (helpful:${p.helpfulCount}, harmful:${p.harmfulCount}): ${p.content}`,
+                )
+                .join("\n")
+            : "- No active Core Profile entries yet.";
+        return textResponse(narrationHeader + `# 🧬 Active Kilo-Kit Core Profiles\n\n${body}`);
+      }
+
+      if (action === "feedback") {
+        const outcomes: string[] = [];
+        if (memoryId && verdict) {
+          const ok = orchestrationMemory.recordFeedback?.({ memoryId, verdict }) ?? false;
+          outcomes.push(ok ? `Recorded '${verdict}' feedback for '${memoryId}'.` : `Memory '${memoryId}' not found.`);
+        }
+        if (newerId && olderId) {
+          const ok = orchestrationMemory.supersedeReflection?.(newerId, olderId, reason) ?? false;
+          outcomes.push(
+            ok
+              ? `Bi-temporally invalidated '${olderId}' (SUPERSEDED by '${newerId}') and removed from FTS5.`
+              : `Older reflection '${olderId}' not found or already invalidated.`,
+          );
+        }
+        if (outcomes.length === 0) {
+          return textResponse("Error: Provide ('memoryId' + 'verdict') and/or ('newerId' + 'olderId') for action='feedback'.");
+        }
+        sentinel.recordPostExecution({
+          sessionId: sessionId ?? "global",
+          toolName: "kilo_dream_consolidate",
+          args: { action, memoryId, verdict, newerId, olderId },
+          success: true,
+          durationMs: 5,
+          summary: outcomes.join(" "),
+        });
+        return textResponse(narrationHeader + outcomes.map((line) => `- ✅ ${line}`).join("\n"));
+      }
+
+      // action === "promote_skill"
+      if (!skillName || !problemDescription || !solutionPattern) {
+        return textResponse("Error: 'skillName', 'problemDescription', and 'solutionPattern' are required for action='promote_skill'.");
+      }
+      const synth = await executeSynthesizeSkill(repoRoot, registry, {
+        skillName,
+        problemDescription,
+        solutionPattern,
+        verificationGuidance: verificationGuidance ?? "Verify with automated tests and confirm zero regressions.",
+        keywords: keywords ?? [skillName, "distilled-skill"],
+        category: "learned",
+      });
+      for (const refId of sourceReflectionIds ?? []) {
+        orchestrationMemory.addMemoryEdge?.(`skill:${synth.skillId}`, "DISTILLED_FROM", refId, {
+          skillPath: synth.skillPath,
+        });
+      }
+      sentinel.recordPostExecution({
+        sessionId: sessionId ?? "global",
+        toolName: "kilo_dream_consolidate",
+        args: { action, skillId: synth.skillId, linkedReflections: sourceReflectionIds?.length ?? 0 },
+        success: true,
+        durationMs: 25,
+        summary: `Promoted distilled skill '${synth.skillId}' (${sourceReflectionIds?.length ?? 0} source edges)`,
+      });
+      if (outFormat === "json") return textResponse(JSON.stringify(synth, null, 2));
+      return textResponse(
+        narrationHeader +
+          `> 🚀 **Skill Promoted from Distilled Memory:** \`${synth.skillId}\`\n- Path: \`${synth.skillPath}\`\n- Linked \`DISTILLED_FROM\` edges: ${sourceReflectionIds?.length ?? 0}`,
+      );
     },
   );
 

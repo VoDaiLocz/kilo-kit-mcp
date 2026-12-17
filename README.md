@@ -6,10 +6,12 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@vodailocz/kilo-kit-mcp"><img src="https://img.shields.io/npm/v/@vodailocz/kilo-kit-mcp?style=for-the-badge&logo=npm&color=ef4444&labelColor=0f172a" alt="npm version"></a>
-  <a href="https://github.com/VoDaiLocz/KILO-KIT/actions"><img src="https://img.shields.io/badge/Tests-77%2F77%20Passing-22c55e?style=for-the-badge&logo=vitest&labelColor=0f172a" alt="77 Vitest Passing"></a>
-  <a href="https://github.com/VoDaiLocz/KILO-KIT"><img src="https://img.shields.io/badge/Doctor-18%2F18%20Healthy-10b981?style=for-the-badge&logo=stethoscope&labelColor=0f172a" alt="Doctor 18/18 Healthy"></a>
-  <a href="https://github.com/VoDaiLocz/KILO-KIT"><img src="https://img.shields.io/badge/Tools-24%20MCP-8b5cf6?style=for-the-badge&labelColor=0f172a" alt="24 MCP tools"></a>
-  <a href="https://github.com/VoDaiLocz/KILO-KIT"><img src="https://img.shields.io/badge/Skills-180%20Curated-06b6d4?style=for-the-badge&labelColor=0f172a" alt="180 skills"></a>
+  <a href="https://www.npmjs.com/package/@vodailocz/kilo-kit-mcp"><img src="https://img.shields.io/npm/dt/%40vodailocz%2Fkilo-kit-mcp?style=for-the-badge&logo=npm&label=Downloads&color=f97316&labelColor=0f172a" alt="npm downloads"></a>
+  <a href="https://github.com/VoDaiLocz/KILO-KIT"><img src="https://komarev.com/ghpvc/?username=VoDaiLocz-KILO-KIT&label=Views&color=ec4899&style=for-the-badge" alt="Repo Views"></a>
+  <a href="https://github.com/VoDaiLocz/KILO-KIT/actions"><img src="https://img.shields.io/badge/Tests-92%2F92%20Passing-22c55e?style=for-the-badge&logo=vitest&labelColor=0f172a" alt="92 Vitest Passing"></a>
+  <a href="https://github.com/VoDaiLocz/KILO-KIT"><img src="https://img.shields.io/badge/Doctor-21%2F21%20Healthy-10b981?style=for-the-badge&logo=stethoscope&labelColor=0f172a" alt="Doctor 21/21 Healthy"></a>
+  <a href="https://github.com/VoDaiLocz/KILO-KIT"><img src="https://img.shields.io/badge/Tools-26%20MCP-8b5cf6?style=for-the-badge&labelColor=0f172a" alt="26 MCP tools"></a>
+  <a href="https://github.com/VoDaiLocz/KILO-KIT"><img src="https://img.shields.io/badge/Skills-182%20Curated-06b6d4?style=for-the-badge&labelColor=0f172a" alt="182 skills"></a>
   <a href="https://github.com/VoDaiLocz/KILO-KIT/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue?style=for-the-badge&labelColor=0f172a" alt="License"></a>
 </p>
 
@@ -19,7 +21,7 @@
 
 Kilo-Kit is an enterprise-grade Model Context Protocol (MCP) server and supervisor engine that transforms raw LLM coding assistants (**GitHub Copilot, Cursor, Windsurf, Claude Code, Gemini CLI**) into disciplined, self-correcting software engineers. It enforces grounded diagnostic probing, Tree-of-Thoughts DAG planning, cross-session memory via SQLite FTS5 BM25, and runtime supervisor guardrails to eliminate blind code edits and infinite loop thrashing.
 
-[Quick Start (30s)](#-quick-start-in-30-seconds) • [Why Kilo-Kit?](#-why-kilo-kit) • [Architecture](#-architecture--c4-protocol) • [IDE Setup](#-ide-integration-guide) • [Core Capabilities](#-core-capabilities) • [Tools Reference](#-mcp-tools-suite-24-tools) • [Skills Catalog](#-curated-skills-catalog-180-skills)
+[Quick Start (30s)](#-quick-start-in-30-seconds) • [Why Kilo-Kit?](#-why-kilo-kit) • [Architecture](#-architecture--c4-protocol) • [IDE Setup](#-ide-integration-guide) • [Core Capabilities](#-core-capabilities) • [Tools Reference](#-mcp-tools-suite-26-tools) • [Skills Catalog](#-curated-skills-catalog-182-skills)
 
 ---
 
@@ -189,24 +191,26 @@ Real-time supervisor middleware that protects developer credits and context:
 
 ---
 
-## 🧰 MCP Tools Suite (24 Tools)
+## 🧰 MCP Tools Suite (26 Tools)
 
-Kilo-Kit provides a comprehensive, battery-included suite of cognitive and execution tools:
+Kilo-Kit provides a comprehensive, battery-included suite of cognitive, subagent coordination, memory evolution, and execution tools:
 
 | Group | Tool | Description |
 | :--- | :--- | :--- |
-| **Orchestration & Memory** | `kilo_orchestrate_task` | Enforces C4 lifecycle gates and 4-tier task classification. |
-| | `kilo_route_intent` | Routes intent to optimal workflow chains and task modes. |
+| **Orchestration & Memory** | `kilo_orchestrate_task` | Enforces C4 lifecycle gates, 4-tier classification, and Core Profile Push. |
+| | `kilo_route_intent` | Routes intent to optimal workflow chains with empirical skill feedback. |
 | | `kilo_get_skill` | Loads curated `SKILL.md` workflows with fuzzy alias resolution. |
-| | `kilo_search_skills` | High-precision keyword and semantic search across 180 skills. |
-| | `kilo_memory_report` | Inspects stored SQLite facts, reflections, and session state. |
-| | `kilo_remember_fact` | Pins immutable architectural guidelines and ADRs into SQLite. |
-| | `kilo_record_reflection` | Persists session lessons and indexes successes into BM25. |
+| | `kilo_search_skills` | High-precision keyword and semantic search across 182 skills. |
+| | `kilo_memory_report` | Inspects SQLite memory, evolution health metrics, and precision telemetry. |
+| | `kilo_remember_fact` | Pins immutable architectural guidelines and operating rules into SQLite. |
+| | `kilo_record_reflection` | Persists session lessons, ACE helpful/harmful feedback, and bi-temporal supersession. |
+| | `kilo_dream_consolidate` | 4-phase Auto-Dream sleep-time consolidation, Core Profiles (≤15/scope), and skill promotion. |
 | | `kilo_validate_skills` | Audits skill catalog for schema and structure conformance. |
-| **Cognitive Reasoning** | `kilo_think_step` | Tree-of-Thoughts DAG reasoning with 3-option trade-off matrix. |
+| **Cognitive & Subagents** | `kilo_think_step` | Tree-of-Thoughts DAG reasoning with 3-option trade-off matrix. |
 | | `kilo_grill_plan` | Adversarial Red-Team stress testing (inversion & simplification). |
 | | `kilo_trace_root_cause` | 5-Whys diagnostic engine with recursive causal back-propagation. |
 | | `kilo_triangulate_research` | Grounded synthesis combining memory, GitHub context, and DAGs. |
+| | `kilo_coordinate_subagents` | Wave-DAG multi-subagent coordinator (3 roles, 3 presets, write-collision guard, compressed contracts). |
 | | `kilo_compact_context` | Compresses conversation state by 40-70% while locking invariants. |
 | | `kilo_synthesize_skill` | Distills complex resolved patterns into new reusable skills. |
 | **Supervisor & Sentinel** | `kilo_sentinel_status` | Inspects circuit breaker state, grounded files, and step budget. |
@@ -222,7 +226,7 @@ Kilo-Kit provides a comprehensive, battery-included suite of cognitive and execu
 
 ---
 
-## 📚 Curated Skills Catalog (180 Skills)
+## 📚 Curated Skills Catalog (182 Skills)
 
 Domain-specific expert engineering workflows bundled directly into the engine:
 

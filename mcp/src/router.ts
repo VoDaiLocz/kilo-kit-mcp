@@ -17,8 +17,15 @@ import {
   type RouteCandidate,
 } from "./routing-policy.js";
 
+export interface SkillEffectivenessScore {
+  skillId: string;
+  avgScore: number;
+  samples: number;
+}
+
 export interface RouteIntentOptions {
   analytics?: RouteAnalyticsStore;
+  skillEffectiveness?: Map<string, SkillEffectivenessScore>;
 }
 
 export function routeIntent(
@@ -30,7 +37,13 @@ export function routeIntent(
   const limit = Math.max(1, Math.min(input.limit ?? 5, 10));
   const ranked = registry
     .listSkills()
-    .map((skill) => applyAnalyticsAdjustment(scoreSkillForRoute(skill, input, profile), profile.mode, options.analytics))
+    .map((skill) =>
+      applyEffectivenessAdjustment(
+        applyAnalyticsAdjustment(scoreSkillForRoute(skill, input, profile), profile.mode, options.analytics),
+        profile.mode,
+        options.skillEffectiveness,
+      ),
+    )
     .filter((candidate) => candidate.score > 0)
     .sort((left, right) => right.score - left.score || left.skill.id.localeCompare(right.skill.id));
 
@@ -93,6 +106,35 @@ function applyAnalyticsAdjustment(
   }
 
   const scoreBreakdown = { ...candidate.scoreBreakdown, analytics: adjustment };
+  return {
+    ...candidate,
+    score: Math.max(1, candidate.score + adjustment),
+    scoreBreakdown,
+    reason: explainRoute(candidate.skill, taskMode, candidate.matchedSignals, scoreBreakdown),
+  };
+}
+
+function applyEffectivenessAdjustment(
+  candidate: RouteCandidate,
+  taskMode: string,
+  skillEffectiveness: Map<string, SkillEffectivenessScore> | undefined,
+): RouteCandidate {
+  if (!skillEffectiveness || candidate.score <= 0) {
+    return candidate;
+  }
+  const metric =
+    skillEffectiveness.get(candidate.skill.id) ??
+    skillEffectiveness.get(candidate.skill.id.split("/").pop() ?? "");
+  if (!metric || metric.samples < 2) {
+    return candidate;
+  }
+  // Map empirical avgScore (0..100) around 70 baseline into bounded [-5, +8] adjustment
+  const rawDelta = Math.round(((metric.avgScore - 70) / 30) * 6);
+  const adjustment = Math.max(-5, Math.min(8, rawDelta));
+  if (adjustment === 0) {
+    return candidate;
+  }
+  const scoreBreakdown = { ...candidate.scoreBreakdown, learnedEffectiveness: adjustment };
   return {
     ...candidate,
     score: Math.max(1, candidate.score + adjustment),

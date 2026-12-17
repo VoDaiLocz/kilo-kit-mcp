@@ -240,6 +240,17 @@ export function formatOrchestration(result: OrchestrationResult, format: "markdo
     "4. Empirical & Playwright E2E: Run real typecheck/build and Playwright automated tests.",
   ].map((line) => `- ${line}`).join("\n");
 
+  const coreProfileLines =
+    result.coreProfile && result.coreProfile.length > 0
+      ? [
+          "",
+          "## 🧬 Core Memory Profile (Push)",
+          ...result.coreProfile.map(
+            (p) => `- [${p.scope === "global_user" ? "USER" : `PROJECT:${p.scopeKey}`}] \`${p.entryKey}\`: ${p.content}`,
+          ),
+        ]
+      : [];
+
   return [
     "# Kilo-Kit C4 Orchestration",
     "",
@@ -258,6 +269,7 @@ export function formatOrchestration(result: OrchestrationResult, format: "markdo
     "",
     "## 4D Quality Assurance & Playwright Gate",
     qualityGate,
+    ...coreProfileLines,
     "",
     "## Memory Suggestions",
     memorySuggestions,
@@ -327,10 +339,34 @@ export function formatMemoryReport(report: MemoryReport, format: "markdown" | "j
           .join("\n")
       : "- No workflow outcomes recorded.";
 
+  const health = report.healthMetrics
+    ? [
+        "",
+        "## 📊 Continuous Learning & Evolution Health Metrics",
+        `- **Active vs Archived/Superseded Reflections:** ${report.healthMetrics.activeReflections} active / ${report.healthMetrics.archivedOrSupersededReflections} archived-or-superseded`,
+        `- **Core Memory Profiles (Push):** ${report.healthMetrics.activeProfiles} active entries | **Graph Edges:** ${report.healthMetrics.graphEdges}`,
+        `- **Empirical Feedback (ACE):** ${report.healthMetrics.feedbackHelpful} helpful / ${report.healthMetrics.feedbackHarmful} harmful${report.healthMetrics.suggestionPrecisionPct !== undefined ? ` (**Precision: ${report.healthMetrics.suggestionPrecisionPct}%**)` : ""}`,
+        `- **Session → Reflection Conversion:** ${report.healthMetrics.reflectionRatePct}%`,
+        `- **Skill Evaluation Coverage:** ${report.healthMetrics.skillEvaluationRatePct}% of reflections`,
+        `- **Completed Outcomes Logged:** ${report.healthMetrics.completedOutcomes} / ${report.outcomes.length}`,
+        `- **Default/Empty Prompt Pollution:** ${report.healthMetrics.defaultMessageSessions} sessions`,
+        ...(report.healthMetrics.lastDreamAt ? [`- **Last Auto-Dream Consolidation:** ${report.healthMetrics.lastDreamAt}`] : []),
+        ...(report.healthMetrics.topEvaluatedSkills.length > 0
+          ? [
+              `- **Top Empirical Skill Scores:** ${report.healthMetrics.topEvaluatedSkills
+                .slice(0, 5)
+                .map((s) => `\`${s.skillId}\` (${s.avgScore}/100, n=${s.samples})`)
+                .join(", ")}`,
+            ]
+          : []),
+      ]
+    : [];
+
   return [
     "# 🧠 Kilo-Kit SQLite Memory & Knowledge Base Report",
     "",
     `Total Stored Knowledge: **${report.reflections?.length || 0} reflections**, **${report.facts.length} facts**, **${report.decisions.length} decisions**, **${report.sessions.length} sessions**, **${report.outcomes.length} outcomes**.`,
+    ...health,
     "",
     "## 💡 Top Learning Reflections (Past Lessons)",
     reflections,
@@ -659,5 +695,209 @@ export function formatCognitiveTriangulation(
   ];
 
   return lines.filter(Boolean).join("\n");
+}
+
+export function formatSubagentPlan(
+  plan: import("./subagent-coordinator.js").SubagentPlanOutput,
+  format: "markdown" | "json",
+): string {
+  if (format === "json") return JSON.stringify(plan, null, 2);
+
+  if (plan.recommendation === "SKIP_SUBAGENTS") {
+    return [
+      `# ⚡ Kilo-Kit Subagent Guardrail: SKIP_SUBAGENTS`,
+      `**Objective:** ${plan.mission.objective}`,
+      `> 💡 **Reason:** ${plan.skipReason}`,
+      "",
+      `**Next Action:** ${plan.dispatchGuidance}`,
+    ].join("\n");
+  }
+
+  const lines: string[] = [
+    `# 🧩 Kilo-Kit C4 Subagent Mission Plan`,
+    `**Mission ID:** \`${plan.mission.id}\` | **Mode/Preset:** \`${plan.mission.mode}\` | **Compressed Contracts:** ${plan.mission.compressedContracts ? "ON (~3x token savings)" : "OFF"}`,
+    `**Objective:** ${plan.mission.objective}`,
+    "",
+  ];
+
+  if (plan.conflictsDetected.length > 0) {
+    lines.push("## ⚠️ Write-Ownership Conflicts Auto-Resolved");
+    for (const c of plan.conflictsDetected) {
+      lines.push(`- \`${c.taskA}\` vs \`${c.taskB}\` on [${c.overlappingTargets.join(", ")}] -> ${c.resolution}`);
+    }
+    lines.push("");
+  }
+
+  lines.push("## 🌊 Execution Waves (DAG Topology)");
+  for (const w of plan.waves) {
+    lines.push(`### Wave ${w.wave} (${w.parallel ? "Parallel Fan-Out" : "Single / Gate"})`);
+    for (const t of w.tasks) {
+      const files = t.targetFiles.length > 0 ? ` | Files: \`${t.targetFiles.join(", ")}\`` : "";
+      const deps = t.dependsOn.length > 0 ? ` | After: \`${t.dependsOn.join(", ")}\`` : "";
+      lines.push(`- **\`${t.id}\`** — *${t.role}* (\`${t.kind}\`, model: \`${t.modelTier}\`, workspace: \`${t.workspaceMode}\`${files}${deps})`);
+      lines.push("```text");
+      lines.push(t.brief);
+      lines.push("```");
+    }
+    lines.push("");
+  }
+
+  lines.push("## 🚀 Dispatch Protocol");
+  lines.push(plan.dispatchGuidance);
+  lines.push(
+    formatObservabilityDirective({
+      justConcluded: `Planned subagent mission '${plan.mission.id}' (${plan.waves.length} waves, ${plan.mission.tasks.length} tasks, ${plan.conflictsDetected.length} conflicts auto-resolved)`,
+      nextToolRecommendation: `Dispatch Wave 1 subagents using host subagent tool, then call kilo_coordinate_subagents(action='record_result')`,
+    }),
+  );
+
+  return lines.join("\n");
+}
+
+export function formatSubagentSynthesis(
+  syn: import("./subagent-coordinator.js").SubagentSynthesisOutput,
+  format: "markdown" | "json",
+): string {
+  if (format === "json") return JSON.stringify(syn, null, 2);
+
+  const badge =
+    syn.readinessVerdict === "READY_TO_INTEGRATE"
+      ? "🟢 READY_TO_INTEGRATE"
+      : syn.readinessVerdict === "INCOMPLETE"
+        ? "🟡 INCOMPLETE"
+        : "🔴 NEEDS_RESOLUTION";
+
+  const lines: string[] = [
+    `# 🧠 Kilo-Kit Subagent Synthesis Ledger`,
+    `**Mission ID:** \`${syn.missionId}\` | **Verdict:** ${badge}`,
+    `**Objective:** ${syn.objective}`,
+    `**Completion:** ${syn.completion.completed}/${syn.completion.total} completed (blocked: ${syn.completion.blocked}, failed: ${syn.completion.failed}, pending: ${syn.completion.pending})`,
+    "",
+  ];
+
+  if (syn.fileCollisions.length > 0) {
+    lines.push("## 🚨 Cross-Subagent File Collisions");
+    for (const col of syn.fileCollisions) {
+      lines.push(`- \`${col.file}\` modified by multiple tasks: ${col.tasks.map((t) => `\`${t}\``).join(", ")}`);
+    }
+    lines.push("");
+  }
+
+  if (syn.outOfScopeEdits.length > 0) {
+    lines.push("## ⚠️ Out-of-Scope File Modifications");
+    for (const oos of syn.outOfScopeEdits) {
+      lines.push(`- Task \`${oos.taskId}\` edited \`${oos.file}\` outside its planned targetFiles boundary.`);
+    }
+    lines.push("");
+  }
+
+  if (syn.lowConfidenceFindings.length > 0) {
+    lines.push("## 🔬 Low-Confidence Findings (< 70% — Escalate Research)");
+    for (const low of syn.lowConfidenceFindings) {
+      lines.push(`- \`${low.taskId}\` (${Math.round(low.confidence * 100)}%): ${low.summary}`);
+    }
+    lines.push("");
+  }
+
+  lines.push("## 📋 Unified Subagent Findings");
+  if (syn.unifiedFindings.length === 0) {
+    lines.push("- No results recorded yet.");
+  } else {
+    for (const f of syn.unifiedFindings) {
+      lines.push(`- **\`${f.taskId}\`** (${f.role}) [${f.status}]: ${f.summary}`);
+      for (const item of f.findings.slice(0, 6)) {
+        lines.push(`  - ${item}`);
+      }
+    }
+  }
+  lines.push("");
+
+  if (syn.rulingsLedger.length > 0) {
+    lines.push("## ⚖️ Rulings Ledger");
+    for (const r of syn.rulingsLedger) {
+      lines.push(`- \`${r.taskId}\`: ${r.ruling}`);
+    }
+    lines.push("");
+  }
+
+  lines.push(`**Next Action:** ${syn.nextAction}`);
+  lines.push(
+    formatObservabilityDirective({
+      justConcluded: `Synthesized subagent mission '${syn.missionId}' — Verdict: ${syn.readinessVerdict}`,
+      nextToolRecommendation:
+        syn.readinessVerdict === "READY_TO_INTEGRATE"
+          ? `Run verification tests and call kilo_record_reflection`
+          : `Resolve flagged collisions/pending tasks before merging`,
+    }),
+  );
+
+  return lines.join("\n");
+}
+
+export function formatDreamConsolidation(
+  result: import("./orchestration-memory.js").DreamExecutionResult,
+  format: "markdown" | "json",
+): string {
+  if (format === "json") return JSON.stringify(result, null, 2);
+  const { plan, run, applied } = result;
+  const isDry = run?.mode === "dry_run";
+  const lines: string[] = [
+    `# 🌙 Kilo-Kit Auto-Dream Memory Consolidation (${isDry ? "DRY-RUN PREVIEW" : "APPLIED"})`,
+    `**Scanned:** ${plan.reflectionsScanned} total reflections (${plan.activeBefore} active before dream)`,
+    isDry
+      ? `**Preview:** ${plan.supersedePairs.length} near-duplicate supersessions | ${plan.archiveCandidates.length} decay/noise archive candidates | ${plan.clusters.length} recurring promotion clusters`
+      : `**Applied:** ${applied.superseded} superseded (\`SUPERSEDES\` edges) | ${applied.archived} archived (non-destructive) | **${applied.ftsReindexed} active lessons indexed in FTS5**`,
+    "",
+  ];
+
+  if (plan.clusters.length > 0) {
+    lines.push("## 🌱 Recurring Patterns — Promotion Candidates (Review Gate)");
+    for (const c of plan.clusters.slice(0, 8)) {
+      const badge = c.recommendedAction === "promote_skill" ? "🚀 SKILL" : "📌 PROFILE";
+      lines.push(
+        `- **${badge} \`${c.clusterKey}\`** (${c.sampleCount} lessons, tags: ${c.dominantTokens.join(", ")}) — *${c.representativeSummary}*`,
+      );
+      lines.push(`  - 💡 Distilled: ${c.distilledLesson}`);
+      if (c.recurringPitfalls.length > 0) {
+        lines.push(`  - ❌ Pitfalls: ${c.recurringPitfalls.slice(0, 2).join("; ")}`);
+      }
+    }
+    lines.push("");
+  }
+
+  if (plan.supersedePairs.length > 0) {
+    lines.push(`## 🔄 Bi-Temporal Supersessions (${plan.supersedePairs.length})`);
+    for (const p of plan.supersedePairs.slice(0, 8)) {
+      lines.push(`- \`${p.newerId.slice(0, 8)}\` --[SUPERSEDES]--> \`${p.olderId.slice(0, 8)}\` (${Math.round(p.similarity * 100)}% overlap)`);
+    }
+    lines.push("");
+  }
+
+  if (plan.archiveCandidates.length > 0) {
+    lines.push(`## 🧹 Soft-Archived Decay / Noise (${plan.archiveCandidates.length})`);
+    for (const a of plan.archiveCandidates.slice(0, 10)) {
+      lines.push(`- \`${a.reflectionId.slice(0, 8)}\` — *${a.taskSummary}* (${a.reason})`);
+    }
+    if (plan.archiveCandidates.length > 10) {
+      lines.push(`- ... and ${plan.archiveCandidates.length - 10} more.`);
+    }
+    lines.push("");
+  }
+
+  if (plan.profileLimitWarnings.length > 0) {
+    lines.push("## ⚠️ Core Profile Budget Warnings");
+    for (const w of plan.profileLimitWarnings) {
+      lines.push(`- \`${w.scopeKey}\` has ${w.activeCount}/${w.maxAllowed} active entries — prune low-value entries.`);
+    }
+    lines.push("");
+  }
+
+  lines.push(
+    isDry
+      ? "**Next Action:** Review candidates above, then call `kilo_dream_consolidate({ action: 'dream', dryRun: false })` to apply consolidation and rebuild clean FTS5 index."
+      : "**Next Action:** Promote any approved recurring patterns via `kilo_dream_consolidate({ action: 'upsert_profile' | 'promote_skill' })`.",
+  );
+
+  return lines.join("\n");
 }
 

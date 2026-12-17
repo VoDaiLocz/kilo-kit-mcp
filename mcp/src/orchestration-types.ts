@@ -95,11 +95,88 @@ export interface LearningReflectionInput {
   wrongPathsEncountered: string[];
   skillsEvaluated?: SkillScoreInput[] | undefined;
   lessonsLearned: string;
+  projectFingerprint?: string | undefined;
+  helpfulMemoryIds?: string[] | undefined;
+  irrelevantMemoryIds?: string[] | undefined;
+  supersedesReflectionId?: string | undefined;
 }
 
 export interface LearningReflectionRecord extends LearningReflectionInput {
   id: string;
   createdAt: string;
+  shownCount?: number | undefined;
+  helpfulCount?: number | undefined;
+  harmfulCount?: number | undefined;
+  surpriseScore?: number | undefined;
+  invalidAt?: string | undefined;
+  archivedAt?: string | undefined;
+}
+
+export type MemoryProfileScope = "global_user" | "project";
+
+export interface MemoryProfileInput {
+  scope: MemoryProfileScope;
+  scopeKey: string;
+  entryKey: string;
+  content: string;
+  confidence?: number | undefined;
+  source?: string | undefined;
+}
+
+export interface MemoryProfileRecord {
+  id: string;
+  scope: MemoryProfileScope;
+  scopeKey: string;
+  entryKey: string;
+  content: string;
+  confidence: number;
+  helpfulCount: number;
+  harmfulCount: number;
+  source: string;
+  status: "active" | "archived";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MemoryEdgeRelation = "SUPERSEDES" | "APPLIES_TO" | "DISTILLED_FROM";
+
+export interface MemoryEdgeRecord {
+  id: string;
+  sourceId: string;
+  relation: MemoryEdgeRelation;
+  targetId: string;
+  metadata?: Record<string, unknown> | undefined;
+  validAt: string;
+  invalidAt?: string | undefined;
+  createdAt: string;
+}
+
+export interface DreamRunRecord {
+  id: string;
+  mode: "dry_run" | "applied";
+  reflectionsScanned: number;
+  archivedCount: number;
+  supersededCount: number;
+  promotedProfiles: number;
+  skillCandidatesCount: number;
+  summary: string;
+  createdAt: string;
+}
+
+export interface MemoryHealthMetrics {
+  reflectionRatePct: number;
+  skillEvaluationRatePct: number;
+  defaultMessageSessions: number;
+  completedOutcomes: number;
+  activeReflections: number;
+  archivedOrSupersededReflections: number;
+  activeProfiles: number;
+  graphEdges: number;
+  feedbackHelpful: number;
+  feedbackHarmful: number;
+  suggestionPrecisionPct?: number | undefined;
+  lastDreamAt?: string | undefined;
+  topEvaluatedSkills: Array<{ skillId: string; avgScore: number; samples: number }>;
 }
 
 export interface MemoryReport {
@@ -109,6 +186,10 @@ export interface MemoryReport {
   sessions: OrchestrationSessionRecord[];
   outcomes: WorkflowOutcomeRecord[];
   reflections: LearningReflectionRecord[];
+  profiles?: MemoryProfileRecord[] | undefined;
+  edges?: MemoryEdgeRecord[] | undefined;
+  dreamRuns?: DreamRunRecord[] | undefined;
+  healthMetrics?: MemoryHealthMetrics | undefined;
 }
 
 export interface OrchestrationSessionRecord {
@@ -238,6 +319,49 @@ export interface BenchmarkReport {
   timestamp: string;
 }
 
+export interface SubagentMissionTask {
+  id: string;
+  role: string;
+  kind: "researcher" | "builder" | "reviewer";
+  wave: number;
+  scope: string;
+  targetFiles: string[];
+  dependsOn: string[];
+  workspaceMode: "inherit" | "share" | "branch";
+  modelTier: "fast" | "balanced" | "deep";
+  outputContract: string;
+  brief: string;
+}
+
+export interface SubagentMissionRecord {
+  id: string;
+  sessionId?: string | undefined;
+  objective: string;
+  mode: string;
+  compressedContracts: boolean;
+  tasks: SubagentMissionTask[];
+  status: "planned" | "in_progress" | "synthesized";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SubagentResultInput {
+  missionId: string;
+  taskId: string;
+  status: "completed" | "blocked" | "failed";
+  summary: string;
+  findings?: string[] | undefined;
+  filesModified?: string[] | undefined;
+  rulings?: string[] | undefined;
+  confidence?: number | undefined;
+  tokenEstimate?: number | undefined;
+}
+
+export interface SubagentResultRecord extends SubagentResultInput {
+  id: string;
+  createdAt: string;
+}
+
 export interface OrchestrationInput {
   message: string;
   context?: {
@@ -262,6 +386,7 @@ export interface OrchestrationResult {
   missingInfo: string[];
   route: RouteIntentResult;
   workflow: RouteWorkflowStep[];
+  coreProfile?: MemoryProfileRecord[] | undefined;
   memorySuggestions: MemorySuggestion[];
   finalWorkflow?: RouteWorkflowStep[];
   firstSkillToLoad?: SkillRecord;
